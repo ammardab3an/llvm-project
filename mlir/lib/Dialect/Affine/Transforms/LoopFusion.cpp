@@ -1197,6 +1197,10 @@ public:
     DenseSet<unsigned> visitedSibNodeIds;
     std::pair<unsigned, Value> idAndMemref;
     auto dstAffineForOp = cast<AffineForOp>(dstNode->op);
+    // As in producer-consumer fusion, rewriting a loop with iter_args can
+    // invalidate the destination node even if its results are unused.
+    if (dstAffineForOp.getNumResults())
+      return;
 
     while (findSiblingNodeToFuse(dstNode, &visitedSibNodeIds, &idAndMemref)) {
       unsigned sibId = idAndMemref.first;
@@ -1361,6 +1365,10 @@ public:
     // Returns true if 'sibNode' can be fused with 'dstNode' for input reuse
     // on 'memref'.
     auto canFuseWithSibNode = [&](Node *sibNode, Value memref) {
+      // Sibling fusion erases the source nest without replacing its results.
+      if (sibNode->op->getNumResults())
+        return false;
+
       // Skip if 'sibNode' doesn't load from 'memref'.
       if (sibNode->getLoadOpCount(memref) == 0)
         return false;
