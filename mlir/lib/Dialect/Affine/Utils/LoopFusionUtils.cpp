@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "mlir/Dialect/Affine/LoopFusionUtils.h"
+#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Analysis/SliceAnalysis.h"
 #include "mlir/Analysis/TopologicalSortUtils.h"
 #include "mlir/Dialect/Affine/Analysis/AffineAnalysis.h"
@@ -18,9 +19,11 @@
 #include "mlir/Dialect/Affine/Analysis/Utils.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Affine/LoopUtils.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/DebugLog.h"
 #include "llvm/Support/raw_ostream.h"
@@ -165,19 +168,24 @@ static Operation *getFusedLoopNestInsertionPoint(AffineForOp srcForOp,
   return forOpB;
 }
 
-// Gathers all load and store ops in loop nest rooted at 'forOp' into
-// 'loadAndStoreOps'.
-static bool
-gatherLoadsAndStores(AffineForOp forOp,
-                     SmallVectorImpl<Operation *> &loadAndStoreOps) {
-  bool hasIfOp = false;
-  forOp.walk([&](Operation *op) {
+// Collect affine accesses and record non-affine loads separately. The slice
+// analysis cannot model non-affine writes or calls with opaque effects.
+static bool gatherLoadsAndStores(AffineForOp forOp,
+                                 SmallVectorImpl<Operation *> &accesses,
+                                 SmallVectorImpl<Value> &otherReads) {
+  WalkResult result = forOp.walk([&](Operation *op) {
     if (isa<AffineReadOpInterface, AffineWriteOpInterface>(op))
-      loadAndStoreOps.push_back(op);
-    else if (isa<AffineIfOp>(op))
-      hasIfOp = true;
+      accesses.push_back(op);
+    else if (auto load = dyn_cast<memref::LoadOp>(op))
+      otherReads.push_back(load.getMemRef());
+    else if (isa<AffineIfOp>(op) ||
+             (!isa<AffineForOp>(op) && !isMemoryEffectFree(op) &&
+              llvm::any_of(op->getOperandTypes(),
+                           llvm::IsaPred<BaseMemRefType>)))
+      return WalkResult::interrupt();
+    return WalkResult::advance();
   });
-  return !hasIfOp;
+  return !result.wasInterrupted();
 }
 
 /// Returns the maximum loop depth at which we could fuse producer loop
@@ -321,16 +329,28 @@ FusionResult mlir::affine::canFuseLoops(AffineForOp srcForOp,
 
   // Gather all load and store from 'forOpA' which precedes 'forOpB' in 'block'.
   SmallVector<Operation *, 4> opsA;
-  if (!gatherLoadsAndStores(forOpA, opsA)) {
-    LDBG() << "Fusing loops with affine.if unsupported";
+  SmallVector<Value> otherReads;
+  if (!gatherLoadsAndStores(forOpA, opsA, otherReads)) {
+    LDBG() << "Unsupported control flow or memory effects in loop nest";
     return FusionResult::FailPrecondition;
   }
 
   // Gather all load and store from 'forOpB' which succeeds 'forOpA' in 'block'.
   SmallVector<Operation *, 4> opsB;
-  if (!gatherLoadsAndStores(forOpB, opsB)) {
-    LDBG() << "Fusing loops with affine.if unsupported";
+  if (!gatherLoadsAndStores(forOpB, opsB, otherReads)) {
+    LDBG() << "Unsupported control flow or memory effects in loop nest";
     return FusionResult::FailPrecondition;
+  }
+
+  // A non-affine read is safe if neither nest can write its buffer.
+  if (!otherReads.empty()) {
+    AliasAnalysis analysis(srcForOp->getParentOp());
+    for (Operation *op : llvm::concat<Operation *>(opsA, opsB)) {
+      if (auto write = dyn_cast<AffineWriteOpInterface>(op))
+        for (Value read : otherReads)
+          if (!analysis.alias(read, write.getMemRef()).isNo())
+            return FusionResult::FailPrecondition;
+    }
   }
 
   // Return 'failure' if fusing loops at depth 'dstLoopDepth' wouldn't preserve
