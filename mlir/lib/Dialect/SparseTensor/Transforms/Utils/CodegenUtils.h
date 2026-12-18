@@ -82,7 +82,9 @@ public:
   // The main API invoked by clients, which abstracts away the details of
   // creating function calls from clients.
   SmallVector<Value> genCallOrInline(OpBuilder &builder, Location loc) {
-    if (!genCall)
+    // Outlining inserts a helper before the enclosing func.func. Other
+    // function-like operations can still use the inline implementation.
+    if (!genCall || !getParentOpOf<func::FuncOp>(builder))
       return genImplementation(retTypes, params, builder, loc);
 
     // Looks up the function.
