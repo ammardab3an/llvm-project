@@ -2005,7 +2005,15 @@ static LogicalResult generateCopy(
   // explicit copying.
   bool isCopyOutAtEndOfBlock = (end == copyOutPlacementStart);
 
-  // Copies for read regions are going to be inserted at 'begin'.
+  // A definition between the first access in the block and the first
+  // access to this buffer must dominate its copy-in.
+  if (!region.isWrite()) {
+    Operation *def = region.memref.getDefiningOp();
+    if (def && def->getBlock() == copyPlacementBlock &&
+        copyInPlacementStart != copyPlacementBlock->end() &&
+        !def->isBeforeInBlock(&*copyInPlacementStart))
+      copyInPlacementStart = std::next(def->getIterator());
+  }
   OpBuilder prologue(copyPlacementBlock, copyInPlacementStart);
   // Copies for write regions are going to be inserted at 'end'.
   OpBuilder epilogue(copyPlacementBlock, copyOutPlacementStart);
@@ -2273,7 +2281,13 @@ static LogicalResult generateCopy(
 
   auto userFilterFn = [&](Operation *user) {
     auto *ancestorUser = block->findAncestorOpInBlock(*user);
-    return ancestorUser && !ancestorUser->isBeforeInBlock(&*begin) &&
+    // A delayed copy-in can now lie inside the replacement range. DMA
+    // transfers have no surrounding copy nest to filter out.
+    if (auto dma = dyn_cast<AffineDmaStartOp>(user))
+      if (dma.getDstMemRef() == fastMemRef)
+        return false;
+    return ancestorUser && !copyNests.contains(ancestorUser) &&
+           !ancestorUser->isBeforeInBlock(&*begin) &&
            !lastCopyOp->isBeforeInBlock(ancestorUser);
   };
 
