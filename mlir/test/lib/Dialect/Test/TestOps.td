@@ -2813,9 +2813,9 @@ def RegionYieldOp : TEST_Op<"region_yield",
   let assemblyFormat = [{
     $result `:` type($result) attr-dict
   }];
-  let builders = [OpBuilder<(ins),
-    [{ build($_builder, $_state, {}); }]>
-  ];
+  // Let verification diagnose a missing yield operand without building a
+  // null SSA use while parsing the enclosing operation.
+  let builders = [OpBuilder<(ins), [{ return; }]>];
 }
 
 class BufferBasedOpBase<string mnemonic, list<Trait> traits>
