@@ -124,6 +124,15 @@ module attributes {dlti.dl_spec = #dlti.dl_spec<#dlti.dl_entry<"dlti.alloca_memo
 // CHECK:   call void @__kmpc_for_static_loop_4u
 // CHECK:   call void @__kmpc_barrier(
 
+// CHECK:   %[[LAST:.*]] = load i32, ptr addrspace(5) %p.lastiter
+// CHECK:   %[[FINALIZE:.*]] = icmp ne i32 %[[LAST]], 0
+// CHECK:   br i1 %[[FINALIZE]], label %[[COPY:[^,]+]], label %[[EXIT:[^ ]+]]
+// CHECK: [[COPY]]:
+// CHECK:   %[[VALUE:.*]] = load i32,
+// CHECK:   store i32 %[[VALUE]], ptr %
+// CHECK:   br label %[[EXIT]]
+// CHECK: [[EXIT]]:
+
 // CHECK: define internal void @target_wsloop_linear
 // CHECK:   %omp.is_last_iter  = icmp eq
 // CHECK:   store{{.*}}_p.lastiter
