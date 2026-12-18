@@ -1266,7 +1266,8 @@ static Operation *vectorizeAffineLoad(AffineLoadOp loadOp,
   // Compute permutation map using the information of new vector loops.
   auto permutationMap = makePermutationMap(state.builder.getInsertionBlock(),
                                            indices, state.vecLoopToVecDim);
-  if (!permutationMap) {
+  if (!permutationMap ||
+      permutationMap.getNumResults() != state.strategy->vectorSizes.size()) {
     LLVM_DEBUG(dbgs() << "\n[early-vect]+++++ can't compute permutationMap\n");
     return nullptr;
   }
@@ -1317,7 +1318,8 @@ static Operation *vectorizeAffineStore(AffineStoreOp storeOp,
   // Compute permutation map using the information of new vector loops.
   auto permutationMap = makePermutationMap(state.builder.getInsertionBlock(),
                                            indices, state.vecLoopToVecDim);
-  if (!permutationMap)
+  if (!permutationMap ||
+      permutationMap.getNumResults() != state.strategy->vectorSizes.size())
     return nullptr;
   LLVM_DEBUG(dbgs() << "\n[early-vect]+++++ permutationMap: ");
   LLVM_DEBUG(permutationMap.print(dbgs()));
