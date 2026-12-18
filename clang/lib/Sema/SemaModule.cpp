@@ -566,7 +566,8 @@ Sema::ActOnPrivateModuleFragmentDecl(SourceLocation ModuleLoc,
   TU->setLocalOwningModule(PrivateModuleFragment);
 
   // FIXME: Consider creating an explicit representation of this declaration.
-  return nullptr;
+  // Returning TU as marker for it is correctly parsed.
+  return ConvertDeclToDeclGroup(TU);
 }
 
 DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
@@ -763,7 +764,8 @@ void Sema::BuildModuleInclude(SourceLocation DirectiveLoc, Module *Mod) {
 
   if (getLangOpts().isCompilingModule()) {
     Module *ThisModule = PP.getHeaderSearchInfo().lookupModule(
-        getLangOpts().CurrentModule, DirectiveLoc, false, false);
+        getLangOpts().CurrentModule, /*AllowSearch=*/false,
+        /*AllowExtraModuleMapSearch=*/false);
     (void)ThisModule;
     // For named modules, the current module name is not known while parsing the
     // global module fragment and lookupModule may return null.
