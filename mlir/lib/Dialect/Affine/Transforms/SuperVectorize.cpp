@@ -1335,6 +1335,28 @@ static Operation *vectorizeAffineStore(AffineStoreOp storeOp,
       state.builder, storeOp.getLoc(), vectorValue, storeOp.getMemRef(),
       SmallVector<Value>(indices.begin(), indices.end()),
       /*useInBoundsInsteadOfMasking=*/false, permutationMap);
+
+  // A buffer can extend past the loop bound. Intersect the transfer mask
+  // with the active iterations of the vectorized loop in that case.
+  if (state.strategy->vectorSizes.size() == 1) {
+    Operation *parent = transfer->getParentOp();
+    while (parent && !state.vecLoopToVecDim.count(parent))
+      parent = parent->getParentOp();
+    auto loop = dyn_cast_or_null<AffineForOp>(parent);
+    if (!loop || loop.getStepAsInt() != state.strategy->vectorSizes.front())
+      return nullptr;
+    if (Value active = createMask(loop, state)) {
+      if (auto masked = dyn_cast<vector::MaskOp>(transfer)) {
+        OpBuilder::InsertionGuard guard(state.builder);
+        state.builder.setInsertionPoint(masked);
+        Value mask = arith::AndIOp::create(state.builder, storeOp.getLoc(),
+                                           masked.getMask(), active);
+        masked.getMaskMutable().set(mask);
+      } else {
+        transfer = vector::maskOperation(state.builder, transfer, active);
+      }
+    }
+  }
   LLVM_DEBUG(dbgs() << "\n[early-vect]+++++ vectorized store: " << *transfer);
 
   // Register replacement for future uses in the scope.
