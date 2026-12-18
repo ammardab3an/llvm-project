@@ -1818,6 +1818,19 @@ struct TestLegalizePatternDriver
 
     // Handle a partial conversion.
     if (mode == ConversionMode::Partial) {
+      // Without rollback, avoid rewriting unrelated dialects for which this
+      // test driver has no legalization rules.
+      if (!allowPatternRollback)
+        target.markUnknownOpDynamicallyLegal(
+            [](Operation *op) -> std::optional<bool> {
+              if (op->getDialect() &&
+                  !isa<test::TestDialect>(op->getDialect()) &&
+                  !isa<arith::ConstantOp>(op) &&
+                  (isa<FunctionOpInterface>(op) ||
+                   op->hasTrait<OpTrait::ConstantLike>()))
+                return true;
+              return std::nullopt;
+            });
       DenseSet<Operation *> unlegalizedOps;
       config.unlegalizedOps = &unlegalizedOps;
       if (failed(applyPartialConversion(getOperation(), target,
