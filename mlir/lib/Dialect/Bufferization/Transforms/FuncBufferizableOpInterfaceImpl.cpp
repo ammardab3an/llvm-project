@@ -53,6 +53,16 @@ void FuncAnalysisState::startFunctionAnalysis(FuncOp funcOp) {
 #endif // NDEBUG
 }
 
+/// Builtin tensors at function boundaries are converted to memrefs.
+static LogicalResult checkElementType(FuncOp funcOp, TensorLikeType type) {
+  if (auto tensor = dyn_cast<TensorType>(type))
+    if (!BaseMemRefType::isValidElementType(tensor.getElementType()))
+      return funcOp.emitError("cannot bufferize tensor with invalid memref "
+                              "element type ")
+             << tensor.getElementType();
+  return success();
+}
+
 /// Return the memory space for the index-th function result. Emits an error on
 /// `funcOp` and returns failure if `options.defaultMemorySpaceFn` returns
 /// std::nullopt.
@@ -62,6 +72,8 @@ getFunctionResultMemorySpace(FuncOp funcOp, int64_t index,
   auto type =
       dyn_cast<TensorLikeType>(funcOp.getFunctionType().getResult(index));
   assert(type && "expected TensorLikeType");
+  if (failed(checkElementType(funcOp, type)))
+    return failure();
 
   auto memorySpace = options.defaultMemorySpaceFn(type);
   if (!memorySpace)
@@ -81,6 +93,8 @@ getBufferizedFunctionArgType(FuncOp funcOp, int64_t index,
   auto type =
       dyn_cast<TensorLikeType>(funcOp.getFunctionType().getInput(index));
   assert(type && "expected TensorLikeType");
+  if (failed(checkElementType(funcOp, type)))
+    return failure();
 
   auto memorySpace = options.defaultMemorySpaceFn(type);
   if (!memorySpace)
