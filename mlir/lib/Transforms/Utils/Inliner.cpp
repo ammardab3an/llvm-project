@@ -35,12 +35,13 @@ using ResolvedCall = Inliner::ResolvedCall;
 //===----------------------------------------------------------------------===//
 
 /// Walk all of the used symbol callgraph nodes referenced with the given op.
-static void walkReferencedSymbolNodes(
+static LogicalResult walkReferencedSymbolNodes(
     Operation *op, CallGraph &cg, SymbolTableCollection &symbolTable,
     DenseMap<Attribute, CallGraphNode *> &resolvedRefs,
     function_ref<void(CallGraphNode *, Operation *)> callback) {
   auto symbolUses = SymbolTable::getSymbolUses(op);
-  assert(symbolUses && "expected uses to be valid");
+  if (!symbolUses)
+    return failure();
 
   Operation *symbolTableOp = op->getParentOp();
   for (const SymbolTable::SymbolUse &use : *symbolUses) {
@@ -60,6 +61,7 @@ static void walkReferencedSymbolNodes(
     if (node)
       callback(node, use.getUser());
   }
+  return success();
 }
 
 //===----------------------------------------------------------------------===//
@@ -108,6 +110,9 @@ struct CGUseList {
   void mergeUsesAfterInlining(CallGraphNode *lhs, CallGraphNode *rhs);
 
 private:
+  /// Unknown symbol tables may hide references to any discardable symbol.
+  bool hasUnknownUses = false;
+
   /// Decrement the uses of discardable nodes referenced by the given user.
   void decrementDiscardableUses(CGUser &uses);
 
@@ -145,8 +150,10 @@ CGUseList::CGUseList(Operation *op, CallGraph &cg,
         }
       }
       // Otherwise, check for any referenced nodes. These will be always-live.
-      walkReferencedSymbolNodes(&op, cg, symbolTable, alwaysLiveNodes,
-                                [](CallGraphNode *, Operation *) {});
+      if (failed(
+              walkReferencedSymbolNodes(&op, cg, symbolTable, alwaysLiveNodes,
+                                        [](CallGraphNode *, Operation *) {})))
+        hasUnknownUses = true;
     }
   };
   SymbolTable::walkSymbolTables(op, /*allSymUsesVisible=*/!op->getBlock(),
@@ -172,7 +179,9 @@ void CGUseList::dropCallUses(CallGraphNode *userNode, Operation *callOp,
     --discardableSymNodeUses[node];
   };
   DenseMap<Attribute, CallGraphNode *> resolvedRefs;
-  walkReferencedSymbolNodes(callOp, cg, symbolTable, resolvedRefs, walkFn);
+  if (failed(walkReferencedSymbolNodes(callOp, cg, symbolTable, resolvedRefs,
+                                       walkFn)))
+    hasUnknownUses = true;
 }
 
 void CGUseList::eraseNode(CallGraphNode *node) {
@@ -195,6 +204,9 @@ bool CGUseList::isDead(CallGraphNode *node) const {
   if (!isa<SymbolOpInterface>(nodeOp))
     return isMemoryEffectFree(nodeOp) && nodeOp->use_empty();
 
+  if (hasUnknownUses)
+    return false;
+
   // Otherwise, check the number of symbol uses.
   auto symbolIt = discardableSymNodeUses.find(node);
   return symbolIt != discardableSymNodeUses.end() && symbolIt->second == 0;
@@ -205,6 +217,9 @@ bool CGUseList::hasOneUseAndDiscardable(CallGraphNode *node) const {
   Operation *nodeOp = node->getCallableRegion()->getParentOp();
   if (!isa<SymbolOpInterface>(nodeOp))
     return isMemoryEffectFree(nodeOp) && nodeOp->hasOneUse();
+
+  if (hasUnknownUses)
+    return false;
 
   // Otherwise, check the number of symbol uses.
   auto symbolIt = discardableSymNodeUses.find(node);
@@ -230,7 +245,9 @@ void CGUseList::recomputeUses(CallGraphNode *node, CallGraph &cg) {
       return;
     ++discardSymIt->second;
   };
-  walkReferencedSymbolNodes(parentOp, cg, symbolTable, resolvedRefs, walkFn);
+  if (failed(walkReferencedSymbolNodes(parentOp, cg, symbolTable, resolvedRefs,
+                                       walkFn)))
+    hasUnknownUses = true;
 }
 
 void CGUseList::mergeUsesAfterInlining(CallGraphNode *lhs, CallGraphNode *rhs) {
