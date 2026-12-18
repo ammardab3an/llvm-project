@@ -2339,6 +2339,24 @@ func.func @pack_no_outer_dims_unpack_outer_dims(%t: tensor<16x16x?x?xf32>, %tile
 // tensor.cast + linalg.pack
 //===----------------------------------------------------------------------===//
 
+// The destination reveals the inner tile even when the tile operand is
+// a block argument and the outer extent stays dynamic.
+// CHECK-LABEL: func.func @pack_dest_cast_dynamic_arg(
+// CHECK-SAME: %[[DEST:[a-zA-Z0-9]+]]: tensor<?x3x8x1xi32>,
+// CHECK: %[[PACK:.*]] = linalg.pack
+// CHECK-SAME: inner_tiles = [8, 1] into %[[DEST]]
+// CHECK: return %[[PACK]] : tensor<?x3x8x1xi32>
+func.func @pack_dest_cast_dynamic_arg(%src: tensor<?x3xi32>,
+    %dest: tensor<?x3x8x1xi32>, %tile: index) -> tensor<?x3x8x1xi32> {
+  %dyn = tensor.cast %dest : tensor<?x3x8x1xi32> to tensor<?x?x?x1xi32>
+  %pack = linalg.pack %src inner_dims_pos = [0, 1] inner_tiles = [%tile, 1]
+      into %dyn : tensor<?x3xi32> -> tensor<?x?x?x1xi32>
+  %res = tensor.cast %pack : tensor<?x?x?x1xi32> to tensor<?x3x8x1xi32>
+  return %res : tensor<?x3x8x1xi32>
+}
+
+// -----
+
 // CHECK-LABEL:   func.func @fold_cast_pack_dynamic_tile_size
 // CHECK-SAME:      %[[DEST:.*]]: tensor<1x1x8x1xi32>,
 // CHECK-SAME:      %[[SRC:.*]]: tensor<7x?xi32>,
