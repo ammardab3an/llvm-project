@@ -329,6 +329,9 @@ struct ConvertMemRefLoad final : OpConversionPattern<memref::LoadOp> {
   matchAndRewrite(memref::LoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto convertedType = cast<MemRefType>(adaptor.getMemref().getType());
+    if (!op.getMemRefType().getElementType().isIntOrFloat() ||
+        !convertedType.getElementType().isIntOrFloat())
+      return rewriter.notifyMatchFailure(op, "expected scalar element types");
     auto convertedElementType = convertedType.getElementType();
     auto oldElementType = op.getMemRefType().getElementType();
     int srcBits = oldElementType.getIntOrFloatBitWidth();
@@ -495,6 +498,9 @@ struct ConvertMemrefStore final : OpConversionPattern<memref::StoreOp> {
   matchAndRewrite(memref::StoreOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto convertedType = cast<MemRefType>(adaptor.getMemref().getType());
+    if (!op.getMemRefType().getElementType().isIntOrFloat() ||
+        !convertedType.getElementType().isIntOrFloat())
+      return rewriter.notifyMatchFailure(op, "expected scalar element types");
     int srcBits = op.getMemRefType().getElementTypeBitWidth();
     int dstBits = convertedType.getElementTypeBitWidth();
     auto dstIntegerType = rewriter.getIntegerType(dstBits);
