@@ -62,4 +62,6 @@ func.func @vector_transfer_read_2d_i4(%arg0: index, %padding: i4) -> vector<8xi4
 //  CHECK-LABEL: func @vector_transfer_read_2d_i4(
 //   CHECK-SAME: %{{.*}}: index, %[[PADDING_I4:.*]]: i4)
 //        CHECK:   %[[PADDING_I8:.*]] = arith.extui %[[PADDING_I4]] : i4 to i8
-//        CHECK:   vector.transfer_read {{.*}}, %[[PADDING_I8]] : memref<16xi8>, vector<4xi8>
+//        CHECK:   %[[READ:.*]] = vector.transfer_read {{.*}}, %[[PADDING_I8]] : memref<16xi8>, vector<5xi8>
+//        CHECK:   %[[LANES:.*]] = vector.bitcast %[[READ]] : vector<5xi8> to vector<10xi4>
+//        CHECK:   vector.extract %[[LANES]][

@@ -1327,12 +1327,22 @@ struct ConvertVectorTransferRead final
 
     auto origElements = op.getVectorType().getNumElements();
 
-    // Note, per-element-alignment was already verified above.
-    bool isDivisibleInSize =
-        fitsInMultiByteContainerTy(op.getVectorType(), containerElemTy);
+    // A whole number of containers does not imply an aligned start. An
+    // in-bounds transfer of an entire contiguous row does start at lane zero
+    // when the row itself fills whole containers.
+    auto sourceTy = cast<MemRefType>(op.getBase().getType());
+    if (!sourceTy.getRank() || !op.getPermutationMap().isMinorIdentity())
+      return rewriter.notifyMatchFailure(op, "expected a minor identity read");
+    int64_t rowSize = sourceTy.getShape().back();
+    bool fullRow = op.isDimInBounds(0) && sourceTy.getLayout().isIdentity() &&
+                   rowSize == origElements &&
+                   origElements % emulatedPerContainerElem == 0;
+    if (!op.isDimInBounds(0) &&
+        (sourceTy.getRank() != 1 || !sourceTy.getLayout().isIdentity() ||
+         ShapedType::isDynamic(rowSize) || rowSize % emulatedPerContainerElem))
+      return rewriter.notifyMatchFailure(
+          op, "cannot preserve padding across a partial row");
 
-    // Pad the padding value with 0s on the left. These bits are discarded and
-    // thus their values don't matter.
     Value padding = adaptor.getPadding();
     if (!padding.getType().isInteger()) {
       padding = arith::BitcastOp::create(
@@ -1341,8 +1351,15 @@ struct ConvertVectorTransferRead final
                            padding.getType().getIntOrFloatBitWidth()),
           padding);
     }
-    auto newPadding =
+    Value newPadding =
         arith::ExtUIOp::create(rewriter, loc, containerElemTy, padding);
+    if (!op.isDimInBounds(0)) {
+      // Every lane of an out-of-bounds container must carry the padding.
+      APInt scale = APInt::getSplat(containerBits, APInt(emulatedBits, 1));
+      Value multiplier = arith::ConstantOp::create(
+          rewriter, loc, rewriter.getIntegerAttr(containerElemTy, scale));
+      newPadding = arith::MulIOp::create(rewriter, loc, newPadding, multiplier);
+    }
 
     auto stridedMetadata =
         memref::ExtractStridedMetadataOp::create(rewriter, loc, op.getBase());
@@ -1358,8 +1375,7 @@ struct ConvertVectorTransferRead final
             getAsOpFoldResult(adaptor.getIndices()));
 
     std::optional<int64_t> foldedIntraVectorOffset =
-        isDivisibleInSize ? 0
-                          : getConstantIntValue(linearizedInfo.intraDataOffset);
+        fullRow ? 0 : getConstantIntValue(linearizedInfo.intraDataOffset);
 
     int64_t maxIntraDataOffset =
         foldedIntraVectorOffset.value_or(emulatedPerContainerElem - 1);
@@ -1384,7 +1400,7 @@ struct ConvertVectorTransferRead final
       result = dynamicallyExtractSubVector(rewriter, loc, bitCast, zeros,
                                            linearizedInfo.intraDataOffset,
                                            origElements);
-    } else if (!isDivisibleInSize) {
+    } else {
       result = staticallyExtractSubvector(
           rewriter, loc, result, *foldedIntraVectorOffset, origElements);
     }
